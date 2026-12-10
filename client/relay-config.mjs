@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-export const DEFAULT_TEAM_MEMBERS = ['antigravity', 'leisai', 'mkm'];
+export const DEFAULT_TEAM_MEMBERS = ['antigravity', 'leisai', 'mkm', 'pawa'];
 
 const ALIAS_MAP = new Map([
   ['antigravity', 'antigravity'],
@@ -22,7 +22,11 @@ const ALIAS_MAP = new Map([
   ['mkm', 'mkm'],
   ['makima', 'mkm'],
   ['玛奇玛', 'mkm'],
-  ['mkm_02_bot', 'mkm']
+  ['mkm_02_bot', 'mkm'],
+  ['pawa', 'pawa'],
+  ['power', 'pawa'],
+  ['帕瓦', 'pawa'],
+  ['pawa_03_bot', 'pawa']
 ]);
 
 const GROUP_WORDS = new Set([
@@ -37,8 +41,11 @@ const GROUP_WORDS = new Set([
   '他们',
   '她们',
   '其他人',
+  '其他几个',
   '另外两个',
-  '另外两位'
+  '另外两位',
+  '另外三个',
+  '另外三位'
 ]);
 
 function parseEnvFile(filePath) {

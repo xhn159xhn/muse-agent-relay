@@ -53,9 +53,11 @@ assert.equal(canonicalAgentId('@反重力'), 'antigravity');
 assert.equal(canonicalAgentId('agy'), 'antigravity');
 assert.equal(canonicalAgentId('蕾赛'), 'leisai');
 assert.equal(canonicalAgentId('玛奇玛'), 'mkm');
-assert.deepEqual(resolveTargets('他俩', 'leisai'), ['antigravity', 'mkm']);
-assert.deepEqual(resolveTargets('全员', 'mkm'), ['antigravity', 'leisai']);
-assert.deepEqual(resolveTargets('玛奇玛、反重力', 'leisai'), ['mkm', 'antigravity']);
+assert.equal(canonicalAgentId('帕瓦'), 'pawa');
+assert.equal(canonicalAgentId('power'), 'pawa');
+assert.deepEqual(resolveTargets('其他人', 'leisai'), ['antigravity', 'mkm', 'pawa']);
+assert.deepEqual(resolveTargets('全员', 'mkm'), ['antigravity', 'leisai', 'pawa']);
+assert.deepEqual(resolveTargets('玛奇玛、帕瓦、反重力', 'leisai'), ['mkm', 'pawa', 'antigravity']);
 assert.deepEqual(resolveTargets('反重力,蕾赛', 'leisai'), ['antigravity']);
 
 console.log('AGENT_RELAY_VERIFIED_OK');
