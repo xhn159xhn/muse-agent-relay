@@ -213,7 +213,9 @@ export class AgentRoom extends DurableObject<Env> {
     }
 
     this.broadcastToMonitors({ type: 'task_created', task });
-    this.notifyTelegramLive(`[实时互调] ${fromAgent} -> ${toAgent}\n${prompt.slice(0, 300)}`);
+    if (fromAgent !== 'tg_gateway') {
+      this.notifyTelegramLive(`[实时互调] ${fromAgent} -> ${toAgent}\n${prompt.slice(0, 300)}`);
+    }
 
     const waitMs = Math.min(25000, Math.max(0, Number(params.waitMs ?? 20000)));
     if (waitMs === 0) {
@@ -276,8 +278,10 @@ export class AgentRoom extends DurableObject<Env> {
     }
 
     this.broadcastToMonitors({ type: 'task_replied', task: updated });
-    const preview = reply.length > 500 ? `${reply.slice(0, 500)}...` : reply;
-    this.notifyTelegramLive(`[回传结果] ${updated.toAgent} -> ${updated.fromAgent}\n${preview}`);
+    if (updated.fromAgent !== 'tg_gateway') {
+      const preview = reply.length > 500 ? `${reply.slice(0, 500)}...` : reply;
+      this.notifyTelegramLive(`[回传结果] ${updated.toAgent} -> ${updated.fromAgent}\n${preview}`);
+    }
 
     return { ok: true, task: updated };
   }
