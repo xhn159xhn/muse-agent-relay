@@ -14,6 +14,7 @@ export interface Env {
   RELAY_SECRET?: string;
   TG_LIVE_BOT_TOKEN?: string;
   TG_LIVE_CHAT_ID?: string;
+  TG_LIVE_REPLY?: string;
   TG_MANAGED_BOTS_JSON?: string;
   TG_WEBHOOK_SECRET?: string;
   TG_ALLOWED_CHATS?: string;
@@ -304,7 +305,7 @@ export class AgentRoom extends DurableObject<Env> {
     }
 
     this.broadcastToMonitors({ type: 'task_replied', task: updated });
-    if (updated.fromAgent !== 'tg_gateway') {
+    if (updated.fromAgent !== 'tg_gateway' && this.env.TG_LIVE_REPLY === 'true') {
       const preview = reply.length > 500 ? `${reply.slice(0, 500)}...` : reply;
       this.notifyTelegramLive(`[回传结果] ${updated.toAgent} -> ${updated.fromAgent}\n${preview}`);
     }
