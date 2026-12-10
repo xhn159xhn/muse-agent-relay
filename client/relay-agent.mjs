@@ -3,13 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { loadRelayEnv } from './relay-config.mjs';
 
 const execFileAsync = promisify(execFile);
+const cfg = loadRelayEnv();
 
-const RELAY_URL = (process.env.RELAY_URL || '').replace(/\/+$/, '');
-const RELAY_SECRET = process.env.RELAY_SECRET || '';
-const AGENT_ID = (process.env.RELAY_AGENT_ID || '').trim().toLowerCase();
-const AGENT_NAME = (process.env.RELAY_AGENT_NAME || AGENT_ID).trim();
+const RELAY_URL = cfg.relayUrl;
+const RELAY_SECRET = cfg.relaySecret;
+const AGENT_ID = cfg.agentId;
+const AGENT_NAME = cfg.agentName || AGENT_ID;
 const EXEC_CMD = process.env.RELAY_EXEC_CMD || '';
 const INBOX_PATH = process.env.RELAY_INBOX_PATH || path.join(process.cwd(), `relay-inbox-${AGENT_ID || 'agent'}.jsonl`);
 

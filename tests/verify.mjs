@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalAgentId, resolveTargets } from '../client/relay-config.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -18,6 +19,7 @@ for (const rel of [
   'src/room.ts',
   'src/protocol.ts',
   'src/ui.ts',
+  'client/relay-config.mjs',
   'client/relay-agent.mjs',
   'client/relay-call.mjs',
   'client/relay-reply.mjs',
@@ -45,5 +47,15 @@ function timingSafeEqual(a, b) {
 assert.equal(timingSafeEqual('secret-123', 'secret-123'), true);
 assert.equal(timingSafeEqual('secret-123', 'secret-124'), false);
 assert.equal(timingSafeEqual('short', 'longer'), false);
+
+// 4. 校验中文别名归一化与多目标群发展开
+assert.equal(canonicalAgentId('@反重力'), 'antigravity');
+assert.equal(canonicalAgentId('agy'), 'antigravity');
+assert.equal(canonicalAgentId('蕾赛'), 'leisai');
+assert.equal(canonicalAgentId('玛奇玛'), 'mkm');
+assert.deepEqual(resolveTargets('他俩', 'leisai'), ['antigravity', 'mkm']);
+assert.deepEqual(resolveTargets('全员', 'mkm'), ['antigravity', 'leisai']);
+assert.deepEqual(resolveTargets('玛奇玛、反重力', 'leisai'), ['mkm', 'antigravity']);
+assert.deepEqual(resolveTargets('反重力,蕾赛', 'leisai'), ['antigravity']);
 
 console.log('AGENT_RELAY_VERIFIED_OK');

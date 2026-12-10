@@ -1,14 +1,16 @@
 #!/usr/bin/env node
+import { loadRelayEnv } from './relay-config.mjs';
 
-const RELAY_URL = (process.env.RELAY_URL || '').replace(/\/+$/, '');
-const RELAY_SECRET = process.env.RELAY_SECRET || '';
-const AGENT_ID = process.env.RELAY_AGENT_ID || '';
+const cfg = loadRelayEnv();
+const RELAY_URL = cfg.relayUrl;
+const RELAY_SECRET = cfg.relaySecret;
+const AGENT_ID = cfg.agentId;
 
 const [taskId, ...rest] = process.argv.slice(2);
 const reply = rest.join(' ').trim();
 
 if (!RELAY_URL || !RELAY_SECRET || !AGENT_ID || !taskId || !reply) {
-  console.error('用法: RELAY_URL=... RELAY_SECRET=... RELAY_AGENT_ID=leisai node client/relay-reply.mjs <taskId> "回复内容"');
+  console.error('用法: node client/relay-reply.mjs <taskId> "回复内容"（需配置环境变量或 ~/muse-relay.env）');
   process.exit(1);
 }
 
