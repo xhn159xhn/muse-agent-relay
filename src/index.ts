@@ -1,5 +1,6 @@
 import { AgentRoom, Env } from './room';
 import { extractAuthToken, MCP_TOOLS, timingSafeEqual } from './protocol';
+import { parseManagedBots } from './tg-router';
 import { renderDashboardHtml } from './ui';
 
 export { AgentRoom };
@@ -123,6 +124,25 @@ export default {
       return json({ ok: true, service: 'muse-agent-relay' });
     }
 
+    if (url.pathname.startsWith('/tg/webhook/') && request.method === 'POST') {
+      const expectedSecret = (env.TG_WEBHOOK_SECRET || '').trim();
+      const providedSecret = (request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '').trim();
+      if (!expectedSecret || !timingSafeEqual(providedSecret, expectedSecret)) {
+        return json({ ok: false, error: 'Unauthorized Telegram Webhook' }, 401);
+      }
+      const agentId = url.pathname.slice('/tg/webhook/'.length).trim().toLowerCase();
+      let update: Record<string, unknown>;
+      try {
+        update = (await request.json()) as Record<string, unknown>;
+      } catch {
+        return json({ ok: false, error: 'Invalid JSON' }, 400);
+      }
+      const roomName = (url.searchParams.get('room') || env.DEFAULT_ROOM || 'muse-main').trim();
+      const stub = env.AGENT_ROOM.getByName(roomName);
+      const res = await stub.handleTelegramWebhook(agentId, update);
+      return json(res, 200);
+    }
+
     if (!isAuthorized(request, env)) {
       return json({ ok: false, error: 'Unauthorized: 缺少或无效的 RELAY_SECRET' }, 401);
     }
@@ -145,6 +165,16 @@ export default {
 
     if (url.pathname === '/api/agents' && request.method === 'GET') {
       return json({ ok: true, agents: await stub.listAgents() });
+    }
+
+    if (url.pathname === '/api/tg/managed' && request.method === 'GET') {
+      const bots = parseManagedBots(env.TG_MANAGED_BOTS_JSON).map((b) => ({
+        agentId: b.agentId,
+        username: b.username,
+        displayName: b.displayName,
+        aliases: b.aliases
+      }));
+      return json({ ok: true, bots });
     }
 
     if (url.pathname === '/api/register' && request.method === 'POST') {

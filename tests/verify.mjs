@@ -18,6 +18,7 @@ for (const rel of [
   'src/index.ts',
   'src/room.ts',
   'src/protocol.ts',
+  'src/tg-router.ts',
   'src/ui.ts',
   'client/relay-config.mjs',
   'client/relay-agent.mjs',
@@ -59,5 +60,18 @@ assert.deepEqual(resolveTargets('其他人', 'leisai'), ['antigravity', 'mkm', '
 assert.deepEqual(resolveTargets('全员', 'mkm'), ['antigravity', 'leisai', 'pawa']);
 assert.deepEqual(resolveTargets('玛奇玛、帕瓦、反重力', 'leisai'), ['mkm', 'pawa', 'antigravity']);
 assert.deepEqual(resolveTargets('反重力,蕾赛', 'leisai'), ['antigravity']);
+
+// 5. 校验 Cloudflare Telegram Webhook 托管路由与鉴权代码完整
+const indexSrc = fs.readFileSync(path.join(rootDir, 'src', 'index.ts'), 'utf8');
+const roomSrc = fs.readFileSync(path.join(rootDir, 'src', 'room.ts'), 'utf8');
+const tgRouterSrc = fs.readFileSync(path.join(rootDir, 'src', 'tg-router.ts'), 'utf8');
+assert.match(indexSrc, /\/tg\/webhook\//);
+assert.match(indexSrc, /X-Telegram-Bot-Api-Secret-Token/);
+assert.match(indexSrc, /\/api\/tg\/managed/);
+assert.match(roomSrc, /handleTelegramWebhook/);
+assert.match(roomSrc, /tg_routes/);
+assert.match(roomSrc, /tg_sticky/);
+assert.match(tgRouterSrc, /matchTgTrigger/);
+assert.match(tgRouterSrc, /sendTelegramMessage/);
 
 console.log('AGENT_RELAY_VERIFIED_OK');

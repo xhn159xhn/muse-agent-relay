@@ -1,11 +1,24 @@
 import { DurableObject } from 'cloudflare:workers';
 import { AgentInfo, normalizeAgentId, TaskRecord, validateHop } from './protocol';
+import {
+  isAuthorizedTgMessage,
+  matchTgTrigger,
+  parseCsvList,
+  parseManagedBots,
+  sendTelegramMessage,
+  sendTelegramTyping
+} from './tg-router';
 
 export interface Env {
   AGENT_ROOM: DurableObjectNamespace<AgentRoom>;
   RELAY_SECRET?: string;
   TG_LIVE_BOT_TOKEN?: string;
   TG_LIVE_CHAT_ID?: string;
+  TG_MANAGED_BOTS_JSON?: string;
+  TG_WEBHOOK_SECRET?: string;
+  TG_ALLOWED_CHATS?: string;
+  TG_ALLOWED_USERS?: string;
+  TG_STICKY_MINUTES?: string;
   MAX_HOPS?: string;
   DEFAULT_ROOM?: string;
 }
@@ -40,6 +53,19 @@ export class AgentRoom extends DurableObject<Env> {
           updated_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_tasks_to_status ON tasks(to_agent, status, created_at);
+        CREATE TABLE IF NOT EXISTS tg_sticky (
+          agent_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          sticky_until INTEGER NOT NULL,
+          PRIMARY KEY (agent_id, chat_id)
+        );
+        CREATE TABLE IF NOT EXISTS tg_routes (
+          task_id TEXT PRIMARY KEY,
+          agent_id TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          message_id INTEGER NOT NULL,
+          created_at INTEGER NOT NULL
+        );
       `);
     });
   }
@@ -283,7 +309,169 @@ export class AgentRoom extends DurableObject<Env> {
       this.notifyTelegramLive(`[回传结果] ${updated.toAgent} -> ${updated.fromAgent}\n${preview}`);
     }
 
+    // 若此任务由 Cloudflare 托管 Telegram Webhook 创建，自动以目标机器人身份引用回复到群里
+    const routeRows = this.ctx.storage.sql
+      .exec<Record<string, unknown>>(
+        `SELECT task_id, agent_id, chat_id, message_id FROM tg_routes WHERE task_id = ?`,
+        taskId
+      )
+      .toArray();
+    if (routeRows.length > 0) {
+      const route = routeRows[0];
+      this.ctx.storage.sql.exec(`DELETE FROM tg_routes WHERE task_id = ?`, taskId);
+      const routeAgentId = String(route.agent_id || '');
+      const routeChatId = String(route.chat_id || '');
+      const routeMsgId = Number(route.message_id) || undefined;
+      const bot = parseManagedBots(this.env.TG_MANAGED_BOTS_JSON).find((b) => b.agentId === routeAgentId);
+      if (bot && routeChatId) {
+        const finalText = (reply || '').trim() || `[${bot.displayName}] 已处理完成。`;
+        this.ctx.waitUntil(sendTelegramMessage(bot.token, routeChatId, finalText, routeMsgId));
+      }
+    }
+
     return { ok: true, task: updated };
+  }
+
+  async handleTelegramWebhook(
+    rawAgentId: string,
+    update: Record<string, unknown>
+  ): Promise<{ ok: boolean; handled: boolean; action?: string; taskId?: string }> {
+    const agentId = normalizeAgentId(rawAgentId);
+    const bot = parseManagedBots(this.env.TG_MANAGED_BOTS_JSON).find((b) => b.agentId === agentId);
+    if (!bot) {
+      return { ok: false, handled: false, action: 'unknown_bot' };
+    }
+
+    const msg = update.message as Record<string, unknown> | undefined;
+    if (!msg || typeof msg.text !== 'string') {
+      return { ok: true, handled: false, action: 'ignored_non_text' };
+    }
+
+    const allowedChats = parseCsvList(this.env.TG_ALLOWED_CHATS);
+    const allowedUsers = parseCsvList(this.env.TG_ALLOWED_USERS);
+    if (!isAuthorizedTgMessage(msg, allowedChats, allowedUsers)) {
+      return { ok: true, handled: false, action: 'unauthorized' };
+    }
+
+    const chatId = String((msg.chat as { id?: number | string }).id);
+    const msgId = Number(msg.message_id) || undefined;
+    const replyTo = msg.reply_to_message as { from?: { id?: number; username?: string; is_bot?: boolean } } | undefined;
+    const replyFrom = replyTo?.from;
+    const isReplyToSelf = Boolean(
+      replyFrom &&
+        ((bot.botId && replyFrom.id === bot.botId) ||
+          (bot.username && replyFrom.username && replyFrom.username.toLowerCase() === bot.username.toLowerCase()))
+    );
+    const isReplyToOther = Boolean(replyFrom && replyFrom.is_bot && !isReplyToSelf);
+
+    const stickyMinutes = Math.max(0, Number(this.env.TG_STICKY_MINUTES || 10));
+    const stickyMs = stickyMinutes * 60 * 1000;
+    const stickyRows = this.ctx.storage.sql
+      .exec<Record<string, unknown>>(
+        `SELECT sticky_until FROM tg_sticky WHERE agent_id = ? AND chat_id = ?`,
+        bot.agentId,
+        chatId
+      )
+      .toArray();
+    const currentStickyUntil = stickyRows.length > 0 ? Number(stickyRows[0].sticky_until || 0) : 0;
+    const stickyActive = stickyMs > 0 && Date.now() < currentStickyUntil;
+
+    const matched = matchTgTrigger(msg.text, bot.username, bot.aliases, {
+      isReplyToSelf,
+      isReplyToOther,
+      stickyActive
+    });
+
+    if (matched.stickyAction === 'activate' && stickyMs > 0) {
+      const until = Date.now() + stickyMs;
+      this.ctx.storage.sql.exec(
+        `INSERT INTO tg_sticky (agent_id, chat_id, sticky_until) VALUES (?, ?, ?)
+         ON CONFLICT(agent_id, chat_id) DO UPDATE SET sticky_until = excluded.sticky_until`,
+        bot.agentId,
+        chatId,
+        until
+      );
+    } else if (matched.stickyAction === 'clear') {
+      this.ctx.storage.sql.exec(
+        `DELETE FROM tg_sticky WHERE agent_id = ? AND chat_id = ?`,
+        bot.agentId,
+        chatId
+      );
+    }
+
+    if (!matched.matched) {
+      return { ok: true, handled: false, action: 'not_matched' };
+    }
+
+    if (matched.command === 'status') {
+      const agents = this.listAgentsInternal();
+      const me = agents.find((a) => a.id === bot.agentId);
+      const onlineText = me?.online ? '在线' : '待巡检唤醒';
+      this.ctx.waitUntil(
+        sendTelegramMessage(
+          bot.token,
+          chatId,
+          `[${bot.displayName}] Cloudflare 云端托管在线 | 巡检状态: ${onlineText} | 别名: ${bot.aliases.join(', ')}`,
+          msgId
+        )
+      );
+      return { ok: true, handled: true, action: 'status' };
+    }
+
+    if (matched.command === 'stop') {
+      this.ctx.waitUntil(
+        sendTelegramMessage(bot.token, chatId, `[${bot.displayName}] 已退出连续对话锁定。`, msgId)
+      );
+      return { ok: true, handled: true, action: 'stop' };
+    }
+
+    if (matched.command === 'help') {
+      this.ctx.waitUntil(
+        sendTelegramMessage(
+          bot.token,
+          chatId,
+          `[${bot.displayName}] 24小时云端托管用法：开头 @${bot.aliases[0]} 或直接回复我即可连续对话 ${stickyMinutes} 分钟；@别人 会自动安静；/status 查看状态；/stop 退出连续对话。`,
+          msgId
+        )
+      );
+      return { ok: true, handled: true, action: 'help' };
+    }
+
+    if (matched.command === 'task') {
+      if (!matched.cleanText) {
+        this.ctx.waitUntil(
+          sendTelegramMessage(bot.token, chatId, `[${bot.displayName}] 在呢，直接说事就行。`, msgId)
+        );
+        return { ok: true, handled: true, action: 'empty_ping' };
+      }
+
+      this.ctx.waitUntil(sendTelegramTyping(bot.token, chatId));
+      const inv = await this.invokeAgent({
+        from: 'tg_gateway',
+        to: bot.agentId,
+        prompt: matched.cleanText,
+        waitMs: 0,
+        hop: 0
+      });
+      if (inv.ok && inv.task) {
+        this.ctx.storage.sql.exec(
+          `INSERT INTO tg_routes (task_id, agent_id, chat_id, message_id, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(task_id) DO UPDATE SET chat_id = excluded.chat_id, message_id = excluded.message_id`,
+          inv.task.id,
+          bot.agentId,
+          chatId,
+          msgId || 0,
+          Date.now()
+        );
+        // 清理 24 小时以上的过期路由
+        this.ctx.storage.sql.exec(`DELETE FROM tg_routes WHERE created_at < ?`, Date.now() - 24 * 3600 * 1000);
+        return { ok: true, handled: true, action: 'queued', taskId: inv.task.id };
+      }
+      return { ok: false, handled: false, action: 'invoke_failed' };
+    }
+
+    return { ok: true, handled: false, action: 'noop' };
   }
 
   private waitForTask(taskId: string, timeoutMs: number): Promise<TaskRecord | null> {
