@@ -439,18 +439,14 @@ export class AgentRoom extends DurableObject<Env> {
     }
 
     if (matched.command === 'task') {
-      if (!matched.cleanText) {
-        this.ctx.waitUntil(
-          sendTelegramMessage(bot.token, chatId, `[${bot.displayName}] 在呢，直接说事就行。`, msgId)
-        );
-        return { ok: true, handled: true, action: 'empty_ping' };
-      }
+      const taskPrompt =
+        matched.cleanText || `群主在群里点名召唤了你（原文：${String(msg.text || '@all').trim()}），请用你自己的语气自然简短回应。`;
 
       this.ctx.waitUntil(sendTelegramTyping(bot.token, chatId));
       const inv = await this.invokeAgent({
         from: 'tg_gateway',
         to: bot.agentId,
-        prompt: matched.cleanText,
+        prompt: taskPrompt,
         waitMs: 0,
         hop: 0
       });
