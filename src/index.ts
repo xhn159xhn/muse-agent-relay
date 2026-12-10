@@ -177,6 +177,45 @@ export default {
       return json({ ok: true, bots });
     }
 
+    if (url.pathname === '/api/tg/set-avatar' && request.method === 'POST') {
+      let incoming: FormData;
+      try {
+        incoming = await request.formData();
+      } catch {
+        return json({ ok: false, error: '请使用 multipart/form-data 上传 agent 与 photo 文件' }, 400);
+      }
+
+      const agentId = String(incoming.get('agent') || '').trim().toLowerCase();
+      const photoEntry = incoming.get('photo');
+      if (!agentId || !(photoEntry instanceof File)) {
+        return json({ ok: false, error: '缺少必填字段 agent 或 photo 文件' }, 400);
+      }
+
+      const bots = parseManagedBots(env.TG_MANAGED_BOTS_JSON);
+      const bot = bots.find((b) => b.agentId === agentId);
+      if (!bot) {
+        return json({ ok: false, error: `未在中枢托管机器人列表中找到: ${agentId}` }, 404);
+      }
+
+      const bytes = await photoEntry.arrayBuffer();
+      const mime = photoEntry.type || (photoEntry.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+      const filename = mime === 'image/png' ? 'avatar.png' : 'avatar.jpg';
+
+      const tgForm = new FormData();
+      tgForm.append('photo', JSON.stringify({ type: 'static', photo: 'attach://avatar' }));
+      tgForm.append('avatar', new Blob([bytes], { type: mime }), filename);
+
+      const tgRes = await fetch(`https://api.telegram.org/bot${bot.token}/setMyProfilePhoto`, {
+        method: 'POST',
+        body: tgForm
+      });
+      const tgData = (await tgRes.json()) as { ok?: boolean; description?: string };
+      if (!tgRes.ok || !tgData.ok) {
+        return json({ ok: false, error: `Telegram 更换头像失败: ${tgData.description || tgRes.status}` }, 502);
+      }
+      return json({ ok: true, agentId: bot.agentId, username: bot.username });
+    }
+
     if (url.pathname === '/api/register' && request.method === 'POST') {
       const body = (await request.json()) as { id?: string; name?: string; capabilities?: string };
       const agent = await stub.registerAgent(body.id || '', body.name || '', body.capabilities || '');
